@@ -137,12 +137,34 @@ APILOGGER_QUEUE_NAME=logs
 | `route.prefix` | `apilogger` | Dashboard URL prefix |
 | `route.middleware` | `['web']` | Middleware applied to dashboard routes |
 | `per_page` | `20` | Entries per page on the dashboard |
+| `ui` | `standalone` | `standalone` (own styling) or `backpack` (inside the Laravel Backpack admin panel). Env: `APILOGGER_UI` |
 
 You can also set these via `.env`:
 
 ```env
 APILOGGER_DRIVER=db
 APILOGGER_LOG_RESPONSE=true
+APILOGGER_UI=backpack
+```
+
+### Laravel Backpack
+
+With [Backpack](https://backpackforlaravel.com) v6 installed, set `APILOGGER_UI=backpack` and the dashboard pages (logs, log detail, response, storage rules) render inside the admin panel: its layout, theme (Tabler or CoreUI), sidebar, breadcrumbs and Line Awesome icons. If Backpack is missing, the standalone pages are used.
+
+Put the dashboard behind Backpack's login, and optionally under its URL prefix:
+
+```php
+'route' => [
+    'prefix'     => 'admin/apilogger',
+    'middleware' => ['web', 'admin'],   // 'admin' = config('backpack.base.middleware_key')
+],
+'ui' => env('APILOGGER_UI', 'backpack'),
+```
+
+Then add it to the sidebar in `resources/views/vendor/backpack/ui/inc/menu_items.blade.php`:
+
+```blade
+<x-backpack::menu-item title="API logs" icon="la la-stream" :link="route('apilogger.index')" />
 ```
 
 ---
@@ -417,9 +439,12 @@ packages/apilogger/
 │       └── 2026_01_02_000000_create_api_logger_responses_table.php
 ├── resources/
 │   └── views/
+│       ├── backpack/          # same pages for the Backpack admin panel (ui = backpack)
 │       ├── layouts/
 │       │   └── app.blade.php
+│       ├── rules/
 │       ├── index.blade.php
+│       ├── response.blade.php
 │       └── show.blade.php
 ├── routes/
 │   └── web.php
@@ -444,8 +469,10 @@ packages/apilogger/
     ├── Models/
     │   ├── ApiLogger.php
     │   └── ApiLoggerResponse.php
-    └── Providers/
-        └── ApiLoggerServiceProvider.php
+    ├── Providers/
+    │   └── ApiLoggerServiceProvider.php
+    └── Support/
+        └── Dashboard.php      # picks standalone or Backpack views
 ```
 
 ---

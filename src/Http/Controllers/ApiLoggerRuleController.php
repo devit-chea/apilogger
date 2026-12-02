@@ -5,6 +5,7 @@ namespace GDI\ApiLogger\Http\Controllers;
 use GDI\ApiLogger\Models\ApiLoggerRule;
 use GDI\ApiLogger\Rules\RuleRepository;
 use Illuminate\Http\Request;
+use GDI\ApiLogger\Support\Dashboard;
 use Illuminate\Routing\Controller;
 use Illuminate\Validation\Rule;
 
@@ -17,7 +18,7 @@ class ApiLoggerRuleController extends Controller
 
     public function index()
     {
-        return view('apilogger::rules.index', [
+        return Dashboard::view('rules.index', [
             'rules'           => ApiLoggerRule::ordered()->get()->groupBy('type'),
             'databaseEnabled' => $this->rules->databaseEnabled(),
             'configRules'     => [
@@ -40,7 +41,7 @@ class ApiLoggerRuleController extends Controller
             'enabled'  => true,
         ]);
 
-        return view('apilogger::rules.form', compact('rule'));
+        return Dashboard::view('rules.form', compact('rule'));
     }
 
     public function store(Request $request)
@@ -52,7 +53,7 @@ class ApiLoggerRuleController extends Controller
 
     public function edit(ApiLoggerRule $rule)
     {
-        return view('apilogger::rules.form', compact('rule'));
+        return Dashboard::view('rules.form', compact('rule'));
     }
 
     public function update(Request $request, ApiLoggerRule $rule)

@@ -133,6 +133,19 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Dashboard Look
+    |--------------------------------------------------------------------------
+    | 'standalone' — self-contained pages with their own styling (default).
+    | 'backpack'   — pages inside the Laravel Backpack (v6) admin panel, using its
+    |                layout, theme and sidebar. Falls back to 'standalone' when
+    |                Backpack is not installed. Put the dashboard behind Backpack's
+    |                login, e.g. route.middleware = ['web', 'admin'].
+    |
+    */
+    'ui' => env('APILOGGER_UI', 'standalone'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Per-Page Results on Dashboard
     |--------------------------------------------------------------------------
     */

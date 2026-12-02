@@ -31,6 +31,7 @@ Report the PASS/FAIL lines to the user. A FAIL is either a package bug or a wron
 | File | Covers |
 |---|---|
 | `checks/filtering.php` | `response_keys`/`response_rules`, `payload_keys`/`payload_rules`, `*` wildcard, false/`[*]`/`[]` rules, masking, exclusions applied after the allowlist, filtering before truncation, non-JSON bodies, unescaped Unicode |
+| `checks/backpack_ui.php` | `ui = backpack`: every dashboard page (logs, detail, response, rules list/create/edit) renders inside the host's Backpack layout with breadcrumbs and tabs; `standalone` keeps the self-contained pages. Skipped without Backpack; the host's sidebar is stubbed |
 | `checks/rules_dashboard.php` | `api_logger_rules` migration, Rules pages (index/create/edit/update/delete), Import from config and `apilogger:import-rules`, validation, cache flush on save, rules applied by the host's bound logger, fallback when the table is missing, `/{id}` route still working |
 
 ## Adding a check

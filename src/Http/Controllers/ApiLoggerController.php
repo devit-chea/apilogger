@@ -3,6 +3,7 @@
 namespace GDI\ApiLogger\Http\Controllers;
 
 use Illuminate\Http\Request;
+use GDI\ApiLogger\Support\Dashboard;
 use Illuminate\Routing\Controller;
 use GDI\ApiLogger\Contracts\ApiLoggerInterface;
 
@@ -21,7 +22,7 @@ class ApiLoggerController extends Controller
 
         $logs = $this->logger->all($perPage, array_filter($filters));
 
-        return view('apilogger::index', compact('logs', 'filters'));
+        return Dashboard::view('index', compact('logs', 'filters'));
     }
 
     /**
@@ -35,7 +36,7 @@ class ApiLoggerController extends Controller
             abort(404, 'Log entry not found.');
         }
 
-        return view('apilogger::show', compact('log'));
+        return Dashboard::view('show', compact('log'));
     }
 
     /**
@@ -49,7 +50,7 @@ class ApiLoggerController extends Controller
             abort(404, 'Log entry not found.');
         }
 
-        return view('apilogger::response', compact('log'));
+        return Dashboard::view('response', compact('log'));
     }
 
     /**
