@@ -9,6 +9,7 @@
 
 @php
     $onRules = request()->routeIs('apilogger.rules.*');
+    $onStats = request()->routeIs('apilogger.stats');
 @endphp
 
 @section('header')
@@ -29,12 +30,18 @@
 <div class="apilogger">
     <ul class="nav nav-tabs mb-3">
         <li class="nav-item">
-            <a class="nav-link {{ $onRules ? '' : 'active' }}" href="{{ route('apilogger.index') }}"><i class="la la-stream me-1"></i> Logs</a>
+            <a class="nav-link {{ $onRules || $onStats ? '' : 'active' }}" href="{{ route('apilogger.index') }}"><i class="la la-stream me-1"></i> Logs</a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link {{ $onStats ? 'active' : '' }}" href="{{ route('apilogger.stats') }}"><i class="la la-chart-bar me-1"></i> Statistics</a>
         </li>
         <li class="nav-item">
             <a class="nav-link {{ $onRules ? 'active' : '' }}" href="{{ route('apilogger.rules.index') }}"><i class="la la-filter me-1"></i> Storage rules</a>
         </li>
         <li class="nav-item ms-auto d-flex align-items-center">
+            @if(config('apilogger.audit.enabled'))
+                <span class="badge text-bg-success me-1" title="Tamper-evident audit trail is on (apilogger:verify)"><i class="la la-shield-alt"></i> audit</span>
+            @endif
             <span class="badge text-bg-secondary">{{ config('apilogger.driver', 'file') }} driver</span>
         </li>
     </ul>

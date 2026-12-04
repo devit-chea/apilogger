@@ -30,7 +30,7 @@ class WriteApiLog implements ShouldQueue
         return config('apilogger.queue.queue', 'default');
     }
 
-    public function handle(GDI\ApiLogger\Contracts\ApiLoggerInterface $logger): void
+    public function handle(\GDI\ApiLogger\Contracts\ApiLoggerInterface $logger): void
     {
         $logger->save($this->data);
     }

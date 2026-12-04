@@ -53,6 +53,7 @@ $pages = [
     'logs list'    => ['/apilogger', 'log_backpackcheck'],
     'log detail'   => ['/apilogger/log_backpackcheck', 'apilogger-payload'],
     'response'     => ['/apilogger/log_backpackcheck/response', '&quot;message&quot;: &quot;ok&quot;'],
+    'statistics'   => ['/apilogger/stats?group=service', 'Top services'],
     'rules list'   => ['/apilogger/rules', 'api/v3/x'],
     'rule create'  => ['/apilogger/rules/create', 'name="keys_text"'],
     'rule edit'    => ["/apilogger/rules/{$rule->id}/edit", 'Save changes'],

@@ -291,4 +291,85 @@ return [
         // 'refresh_token',
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Data Exchange Metadata (X-Road / CamDX and similar platforms)
+    |--------------------------------------------------------------------------
+    | Read from request headers into indexed columns: the consumer (client), the
+    | service, the platform's message id, the end user and the represented party.
+    | List several header names per field to support other platforms; the first
+    | present wins. Every logged request also gets a correlation id: taken from
+    | the first correlation header present (a W3C traceparent gives its trace id),
+    | otherwise a new UUID, and returned to the caller in response_header (null
+    | to not add it). Outbound calls made while handling the request share it.
+    |
+    */
+    'exchange' => [
+        'enabled' => env('APILOGGER_EXCHANGE', true),
+        'headers' => [
+            'client'             => ['X-Road-Client'],
+            'service'            => ['X-Road-Service'],
+            'message_id'         => ['X-Road-Id'],
+            'exchange_user'      => ['X-Road-UserId'],
+            'represented_party'  => ['X-Road-Represented-Party'],
+            'xroad_request_hash' => ['X-Road-Request-Hash'],
+        ],
+        'correlation_headers' => ['X-Correlation-Id', 'X-Request-Id', 'X-Road-Id', 'traceparent'],
+        'response_header'     => env('APILOGGER_CORRELATION_HEADER', 'X-Correlation-Id'),
+        // Path prefix of X-Road REST calls through a security server: /r1/{service id}/...
+        'xroad_rest_prefix'   => 'r1',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Outbound Calls (Laravel HTTP client)
+    |--------------------------------------------------------------------------
+    | Log every call made with Http:: (to upstream providers, to an X-Road
+    | security server...) as an entry with direction "outbound", linked to the
+    | request being handled. Bodies use the same masking, rules and limits as
+    | inbound requests; storage rules match "<host>/<path>". forward_correlation
+    | adds the correlation id header (exchange.response_header) to every call.
+    |
+    */
+    'outbound' => [
+        'enabled'             => env('APILOGGER_OUTBOUND', false),
+        'forward_correlation' => env('APILOGGER_FORWARD_CORRELATION', false),
+        'exclude_hosts'       => [
+            // '*.amazonaws.com',
+        ],
+        // Request headers stored as "***" when log_request_headers is on
+        'masked_headers'      => ['authorization', 'cookie', 'x-api-key'],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Tamper-Evident Audit Trail (database driver)
+    |--------------------------------------------------------------------------
+    | Stores SHA-256 hashes of the original request and response bodies, and
+    | chains every entry to the one before it. `php artisan apilogger:verify`
+    | reports entries that were edited, inserted or deleted. Writes are
+    | serialised on one lock row, so enable it where proof matters more than
+    | the last bit of write throughput. Clearing logs from the dashboard is
+    | disabled while it is on.
+    |
+    */
+    'audit' => [
+        'enabled' => env('APILOGGER_AUDIT', false),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Retention
+    |--------------------------------------------------------------------------
+    | `php artisan apilogger:prune` deletes entries older than `days`. When days
+    | is set (and schedule is true) it runs daily at `at` through Laravel's
+    | scheduler. null keeps everything.
+    |
+    */
+    'retention' => [
+        'days'     => env('APILOGGER_RETENTION_DAYS'),
+        'schedule' => env('APILOGGER_PRUNE_SCHEDULE', true),
+        'at'       => '02:30',
+    ],
+
 ];

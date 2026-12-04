@@ -253,6 +253,18 @@
         .mb-4 { margin-bottom: 16px; }
         .mb-6 { margin-bottom: 24px; }
         .flex { display: flex; }
+        .mono { font-family: 'JetBrains Mono', 'Fira Code', monospace; font-size: 12px; }
+        .dir-in  { color: var(--blue); }
+        .dir-out { color: var(--orange); }
+        .chip { display:inline-block; background:var(--surface2); border:1px solid var(--border); border-radius:4px; padding:1px 8px; font-size:12px; margin:2px 2px 2px 0; }
+        .stat-grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:16px; }
+        @media (max-width: 768px) { .stat-grid { grid-template-columns:repeat(2, 1fr); } }
+        .stat-value { font-size:24px; font-weight:700; }
+        .bar { height:6px; background:var(--surface2); border-radius:3px; overflow:hidden; }
+        .bar > span { display:block; height:100%; background:var(--accent); }
+        .seg { display:inline-flex; border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; }
+        .seg a { padding:6px 12px; color:var(--text-muted); text-decoration:none; font-size:13px; }
+        .seg a.on { background:var(--accent); color:#fff; }
         .gap-3 { gap: 12px; }
         .items-center { align-items: center; }
     </style>
@@ -267,8 +279,12 @@
         API Logger
     </a>
     <a class="btn btn-ghost btn-sm" href="{{ route('apilogger.index') }}">Logs</a>
+    <a class="btn btn-ghost btn-sm" href="{{ route('apilogger.stats') }}">Statistics</a>
     <a class="btn btn-ghost btn-sm" href="{{ route('apilogger.rules.index') }}">Rules</a>
     <span class="spacer"></span>
+    @if(config('apilogger.audit.enabled'))
+        <span class="badge" style="color:var(--green);border-color:rgba(34,197,94,.4);" title="Tamper-evident audit trail is on (apilogger:verify)">audit on</span>
+    @endif
     <span class="badge">{{ config('apilogger.driver', 'file') }} driver</span>
 </nav>
 

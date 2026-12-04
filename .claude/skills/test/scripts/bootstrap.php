@@ -32,6 +32,9 @@ $app->afterBootstrapping(\Illuminate\Foundation\Bootstrap\LoadConfiguration::cla
     $config->set('queue.default', 'sync');
     $config->set('logging.default', 'null'); // keep the app's storage/logs untouched
     $config->set('apilogger.route.middleware', ['web']); // no admin login in checks
+    $config->set('apilogger.ui', 'standalone');             // checks set 'backpack' themselves
+    $config->set('apilogger.audit.enabled', false);
+    $config->set('apilogger.outbound.enabled', false);
     foreach ($overrides as $key => $value) {
         $config->set($key, $value);
     }

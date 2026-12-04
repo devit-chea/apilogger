@@ -1,10 +1,10 @@
 @extends('apilogger::layouts.app')
 
 @php
-    function methodClass(string $method): string {
+    $methodClass = function (string $method): string {
         return 'method method-' . strtoupper($method);
-    }
-    function statusClass(?int $code): string {
+    };
+    $statusClass = function (?int $code): string {
         if (!$code) return 'status status-null';
         return match(true) {
             $code < 300 => 'status status-2xx',
@@ -12,15 +12,15 @@
             $code < 500 => 'status status-4xx',
             default     => 'status status-5xx',
         };
-    }
-    function durationClass(?float $ms): string {
+    };
+    $durationClass = function (?float $ms): string {
         if ($ms === null) return 'duration';
         return 'duration ' . match(true) {
             $ms < 200  => 'duration-fast',
             $ms < 1000 => 'duration-medium',
             default    => 'duration-slow',
         };
-    }
+    };
 @endphp
 
 @section('content')
@@ -31,6 +31,10 @@
         <h1 style="font-size:20px;font-weight:700;">API Logs</h1>
         <p class="text-muted" style="font-size:13px;margin-top:2px;">{{ $logs->total() }} total entries</p>
     </div>
+    <div class="flex gap-3 items-center">
+    <a class="btn btn-ghost btn-sm" href="{{ route('apilogger.export') . \GDI\ApiLogger\Support\Dashboard::query($filters, ['format' => 'csv']) }}">Export CSV</a>
+    <a class="btn btn-ghost btn-sm" href="{{ route('apilogger.export') . \GDI\ApiLogger\Support\Dashboard::query($filters, ['format' => 'json']) }}" title="JSON lines, one entry per line">Export JSON</a>
+    @unless(config('apilogger.audit.enabled'))
     <form method="POST" action="{{ route('apilogger.clear') }}" onsubmit="return confirm('Clear ALL logs permanently?')">
         @csrf
         <button type="submit" class="btn btn-danger btn-sm">
@@ -40,12 +44,26 @@
             Clear Logs
         </button>
     </form>
+    @endunless
+    </div>
 </div>
 
 {{-- Filters --}}
 <div class="card mb-4">
     <div class="card-body">
         <form method="GET" action="{{ route('apilogger.index') }}" class="filters">
+            <div>
+                <label>Transaction / correlation ID</label>
+                <input type="text" name="q" value="{{ $filters['q'] ?? '' }}" placeholder="log, correlation or X-Road id">
+            </div>
+            <div>
+                <label>Direction</label>
+                <select name="direction">
+                    <option value="">Both</option>
+                    <option value="inbound" @selected(($filters['direction'] ?? '') === 'inbound')>Inbound</option>
+                    <option value="outbound" @selected(($filters['direction'] ?? '') === 'outbound')>Outbound</option>
+                </select>
+            </div>
             <div>
                 <label>Method</label>
                 <select name="method">
@@ -67,6 +85,22 @@
             <div>
                 <label>URL contains</label>
                 <input type="text" name="url" value="{{ $filters['url'] ?? '' }}" placeholder="/api/...">
+            </div>
+            <div>
+                <label>Consumer starts with</label>
+                <input type="text" name="client" value="{{ $filters['client'] ?? '' }}" placeholder="CAMBODIA/GOV/CAMDX-000007">
+            </div>
+            <div>
+                <label>Service contains</label>
+                <input type="text" name="service" value="{{ $filters['service'] ?? '' }}" placeholder="TRANSACTION-PORTAL">
+            </div>
+            <div>
+                <label>From</label>
+                <input type="date" name="from" value="{{ $filters['from'] ?? '' }}" style="min-width:0;">
+            </div>
+            <div>
+                <label>To</label>
+                <input type="date" name="to" value="{{ $filters['to'] ?? '' }}" style="min-width:0;">
             </div>
             <div>
                 <label>&nbsp;</label>
@@ -93,11 +127,12 @@
             <table>
                 <thead>
                     <tr>
+                        <th></th>
                         <th>Method</th>
                         <th>Status</th>
                         <th>URL</th>
                         <th>Duration</th>
-                        <th>Controller</th>
+                        <th>Consumer → service / controller</th>
                         <th>Models</th>
                         <th>User</th>
                         <th>Time</th>
@@ -107,15 +142,25 @@
                 <tbody>
                     @foreach($logs as $log)
                     @php
-                        $entry = is_array($log) ? $log : $log->toArray();
+                        $entry = is_array($log) ? $log : ['logged_at' => $log->getRawOriginal('logged_at')] + $log->toArray();
                         $id    = $entry['log_id'] ?? $entry['id'] ?? null;
+                        $out   = ($entry['direction'] ?? 'inbound') === 'outbound';
                     @endphp
                     <tr>
-                        <td><span class="{{ methodClass($entry['method'] ?? 'GET') }}">{{ $entry['method'] ?? '?' }}</span></td>
-                        <td><span class="{{ statusClass($entry['status_code'] ?? null) }}">{{ $entry['status_code'] ?? '—' }}</span></td>
+                        <td title="{{ $out ? 'Outbound: sent by this app' : 'Inbound: received by this app' }}" class="{{ $out ? 'dir-out' : 'dir-in' }}">{{ $out ? '↑' : '↓' }}</td>
+                        <td><span class="{{ $methodClass($entry['method'] ?? 'GET') }}">{{ $entry['method'] ?? '?' }}</span></td>
+                        <td><span class="{{ $statusClass($entry['status_code'] ?? null) }}">{{ $entry['status_code'] ?? '—' }}</span></td>
                         <td class="url-cell" title="{{ $entry['url'] ?? '' }}">{{ $entry['url'] ?? '' }}</td>
-                        <td><span class="{{ durationClass($entry['duration'] ?? null) }}">{{ isset($entry['duration']) ? $entry['duration'] . ' ms' : '—' }}</span></td>
-                        <td class="text-muted">{{ $entry['controller'] ?? '—' }}{{ isset($entry['action']) ? '@'.$entry['action'] : '' }}</td>
+                        <td><span class="{{ $durationClass($entry['duration'] ?? null) }}">{{ isset($entry['duration']) ? $entry['duration'] . ' ms' : '—' }}</span></td>
+                        <td class="text-muted" style="white-space:nowrap;">
+                            @if(!empty($entry['client']) || !empty($entry['service']))
+                                <span class="mono" title="{{ $entry['client'] ?? '' }}">{{ \GDI\ApiLogger\Support\Dashboard::shortId($entry['client'] ?? null) ?? '—' }}</span>
+                                →
+                                <span class="mono" title="{{ $entry['service'] ?? '' }}">{{ \GDI\ApiLogger\Support\Dashboard::shortId($entry['service'] ?? null) ?? '—' }}</span>
+                            @else
+                                {{ $entry['controller'] ?? '—' }}{{ isset($entry['action']) ? '@'.$entry['action'] : '' }}
+                            @endif
+                        </td>
                         <td class="text-muted" style="font-size:12px;">{{ $entry['models'] ?? '—' }}</td>
                         <td class="text-muted">{{ $entry['user_id'] ?? '—' }}</td>
                         <td class="text-muted" style="font-size:12px;white-space:nowrap;">{{ $entry['logged_at'] ?? '' }}</td>

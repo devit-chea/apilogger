@@ -17,6 +17,11 @@ Supports both **file** and **database** drivers, a built-in dashboard, and is fu
 - **Performance optimized** - Database driver splits large data into separate table
 - Artisan command to clear logs
 - Zero external JS/CSS dependencies — dashboard is self-contained
+- **Data exchange platforms** (X-Road, CamDX and similar): consumer, service, message id and correlation id per call, searchable on the dashboard
+- **Outbound call logging**: calls made with Laravel's `Http::` client, linked to the request that made them
+- **Tamper-evident audit trail**: hashes of the original bodies and a hash chain checked by `apilogger:verify`
+- **Retention, export and statistics**: `apilogger:prune`, CSV/JSON export, calls / error rate / p95 latency per service or consumer
+- Optional **Laravel Backpack** look for the dashboard
 
 ---
 
@@ -137,6 +142,19 @@ APILOGGER_QUEUE_NAME=logs
 | `route.prefix` | `apilogger` | Dashboard URL prefix |
 | `route.middleware` | `['web']` | Middleware applied to dashboard routes |
 | `per_page` | `20` | Entries per page on the dashboard |
+| `exchange.enabled` | `true` | Record data-exchange headers (X-Road by default). Env: `APILOGGER_EXCHANGE` |
+| `exchange.headers` | X-Road headers | Header names per field (`client`, `service`, `message_id`, `exchange_user`, `represented_party`, `xroad_request_hash`); first present wins |
+| `exchange.correlation_headers` | `X-Correlation-Id`, `X-Request-Id`, `X-Road-Id`, `traceparent` | Where the correlation id is read from; a new UUID otherwise |
+| `exchange.response_header` | `X-Correlation-Id` | Response header that returns the correlation id (null: none). Env: `APILOGGER_CORRELATION_HEADER` |
+| `exchange.xroad_rest_prefix` | `r1` | Path prefix of X-Road REST calls, to read the service id from outbound URLs |
+| `outbound.enabled` | `false` | Log `Http::` calls. Env: `APILOGGER_OUTBOUND` |
+| `outbound.forward_correlation` | `false` | Send the correlation id header with every outbound call. Env: `APILOGGER_FORWARD_CORRELATION` |
+| `outbound.exclude_hosts` | `[]` | Hosts not logged (`*` wildcard) |
+| `outbound.masked_headers` | `authorization`, `cookie`, `x-api-key` | Stored as `***` when `log_request_headers` is on |
+| `audit.enabled` | `false` | Hash chain + body hashes (database driver). Env: `APILOGGER_AUDIT` |
+| `retention.days` | `null` | Days kept by `apilogger:prune` (null: keep everything). Env: `APILOGGER_RETENTION_DAYS` |
+| `retention.schedule` | `true` | Run `apilogger:prune` daily when `days` is set. Env: `APILOGGER_PRUNE_SCHEDULE` |
+| `retention.at` | `02:30` | Time of the daily prune |
 | `ui` | `standalone` | `standalone` (own styling) or `backpack` (inside the Laravel Backpack admin panel). Env: `APILOGGER_UI` |
 
 You can also set these via `.env`:
@@ -189,7 +207,16 @@ Route::middleware(['auth:sanctum', 'apilogger'])->group(function () {
 
 Visit `http://yourdomain.com/apilogger` to view the log dashboard.
 
-You can filter by HTTP method, status code, and URL substring.
+You can filter by transaction / correlation id, direction, HTTP method, status code, URL, consumer, service and date range, export the result, and open Statistics.
+
+### Artisan commands
+
+| Command | |
+|---|---|
+| `apilogger:clear` | Delete all entries |
+| `apilogger:prune [--days=N] [--pretend]` | Delete entries older than the retention period |
+| `apilogger:verify` | Check the audit hash chain |
+| `apilogger:import-rules` | Copy storage rules from the config file into the database |
 
 ### Clear logs via Artisan
 
@@ -348,6 +375,77 @@ Mask sensitive data in nested request payloads:
 
 ---
 
+## Data Exchange Platforms (X-Road, CamDX)
+
+Built for gateways that exchange data between organisations through [X-Road](https://x-road.global) based platforms such as CamDX (Cambodia), and through direct REST integrations.
+
+### What is recorded
+
+| Column | Inbound request (received) | Outbound call (sent with `Http::`) |
+|---|---|---|
+| `direction` | `inbound` | `outbound` |
+| `client` | `X-Road-Client` header, e.g. `CAMBODIA/COM/CAMDX-000123/BANK-APP` | its `X-Road-Client` request header |
+| `service` | `X-Road-Service` header | from the X-Road REST URL `/r1/{INSTANCE/CLASS/MEMBER/SUBSYSTEM/SERVICE}/...` |
+| `message_id` | `X-Road-Id` header | `X-Road-Id` response header |
+| `exchange_user`, `represented_party` | `X-Road-UserId`, `X-Road-Represented-Party` | same headers |
+| `xroad_request_hash` | — | `X-Road-Request-Hash` response header |
+| `correlation_id` | from `X-Correlation-Id`, `X-Request-Id`, `X-Road-Id` or W3C `traceparent`; a new UUID otherwise | the correlation id of the request being handled |
+| `parent_log_id` | — | log id of the request being handled |
+
+The correlation id is returned to the caller in `X-Correlation-Id`, so a partner can quote it in a support request; searching for it on the dashboard shows the request and every call it made ("Same transaction" on the detail page). Other platforms: list their header names in `exchange.headers`. To fill the fields another way (e.g. from the authenticated partner), override `exchangeData(Request $request)` in a driver that extends `DatabaseLogger`.
+
+### Outbound calls
+
+```env
+APILOGGER_OUTBOUND=true
+APILOGGER_FORWARD_CORRELATION=true   # optional: send X-Correlation-Id upstream
+```
+
+Every call made with Laravel's HTTP client is stored (each retry attempt separately), with the same masking, storage rules and length limits as inbound requests. Storage rules match `<host>/<path>` for outbound calls, e.g. `10.0.0.5/r1/CAMBODIA/*`. Calls that get no response are stored without a status code, with the error message as the response. Calls made outside a logged request (queue jobs, commands) get their own correlation id.
+
+### Tamper-evident audit trail
+
+```env
+APILOGGER_AUDIT=true
+```
+
+Each entry stores the SHA-256 of the request body as received and of the response body as sent (before masking or truncation, so a member can prove which message was exchanged), and an `entry_hash` that covers the entry's fields, its stored bodies and the previous entry's hash. Check it at any time:
+
+```bash
+php artisan apilogger:verify   # exit code 1 when an entry was edited, inserted or deleted
+```
+
+The log detail page shows Verified or Tampered. While the audit trail is on, logs cannot be cleared from the dashboard; use the retention policy instead (pruning the oldest entries keeps the rest verifiable). Writes are serialised on one lock row (`api_logger_chain`). Database driver only.
+
+### Retention, export and statistics
+
+```env
+APILOGGER_RETENTION_DAYS=365
+```
+
+```bash
+php artisan apilogger:prune             # uses retention.days; scheduled daily at retention.at
+php artisan apilogger:prune --days=90 --pretend
+```
+
+The scheduled prune needs Laravel's scheduler running (`php artisan schedule:run` every minute).
+
+- **Export**: the list page exports the entries matching its filters as CSV (UTF-8 with BOM, spreadsheet formulas neutralised) or JSON lines, without bodies: `/apilogger/export?format=csv&client=...`
+- **Statistics**: `/apilogger/stats` shows calls, errors, error rate, average, 95th percentile and maximum duration over 24 hours to 90 days, per service or per consumer, inbound, outbound or both.
+
+### Upgrading to 2.3
+
+Run `php artisan migrate`: it adds the new columns to `api_loggers` and creates `api_logger_chain`. Until it has run, logging continues without the new fields. A driver that overrode `save()` to add its own columns should override `columns(array $data)` instead:
+
+```php
+protected function columns(array $data): array
+{
+    return parent::columns($data) + ['tenant_id' => $data['tenant_id'] ?? null];
+}
+```
+
+---
+
 ## Database Driver Optimization
 
 The database driver uses a two-table schema for better performance:
@@ -436,7 +534,9 @@ packages/apilogger/
 ├── database/
 │   └── migrations/
 │       ├── 2026_01_01_000000_create_api_loggers_table.php
-│       └── 2026_01_02_000000_create_api_logger_responses_table.php
+│       ├── 2026_01_02_000000_create_api_logger_responses_table.php
+│       ├── 2026_11_23_000000_create_api_logger_rules_table.php
+│       └── 2026_12_04_000000_add_exchange_fields_to_api_loggers_table.php
 ├── resources/
 │   └── views/
 │       ├── backpack/          # same pages for the Backpack admin panel (ui = backpack)
@@ -450,7 +550,10 @@ packages/apilogger/
 │   └── web.php
 └── src/
     ├── Console/
-    │   └── ClearLogsCommand.php
+    │   ├── ClearLogsCommand.php
+    │   ├── ImportRulesCommand.php
+    │   ├── PruneLogsCommand.php
+    │   └── VerifyAuditCommand.php
     ├── Contracts/
     │   └── ApiLoggerInterface.php
     ├── Drivers/
@@ -469,10 +572,17 @@ packages/apilogger/
     ├── Models/
     │   ├── ApiLogger.php
     │   └── ApiLoggerResponse.php
+    ├── Audit/
+    │   └── HashChain.php      # audit trail hashes
+    ├── Outbound/
+    │   └── HttpClientListener.php
     ├── Providers/
     │   └── ApiLoggerServiceProvider.php
     └── Support/
-        └── Dashboard.php      # picks standalone or Backpack views
+        ├── Dashboard.php      # picks standalone or Backpack views
+        ├── Exchange.php       # X-Road / correlation headers
+        ├── ExchangeContext.php
+        └── LogWriter.php
 ```
 
 ---

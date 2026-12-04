@@ -79,6 +79,30 @@ class Dashboard
         };
     }
 
+    /**
+     * Short form of an X-Road identifier for tables: MEMBER/SUBSYSTEM for a client, SUBSYSTEM/SERVICE for a
+     * service. Other values are returned as they are.
+     */
+    public static function shortId(?string $id): ?string
+    {
+        $parts = explode('/', (string) $id);
+        if ($id === null || $id === '' || count($parts) < 4) {
+            return $id === '' ? null : $id;
+        }
+
+        return count($parts) >= 5
+            ? $parts[3] . '/' . $parts[4]   // service: subsystem/service
+            : $parts[2] . '/' . $parts[3];  // client: member/subsystem
+    }
+
+    /** Query string of the current filters plus $extra, for export and stats links. */
+    public static function query(array $filters, array $extra = []): string
+    {
+        $query = http_build_query(array_filter($extra + $filters, fn ($v) => $v !== null && $v !== ''));
+
+        return $query === '' ? '' : '?' . $query;
+    }
+
     /** Pretty-print a JSON string; anything else is returned unchanged. */
     public static function prettyJson(?string $body): ?string
     {

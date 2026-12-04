@@ -11,6 +11,18 @@
     $prettyPayload  = Dashboard::prettyJson($log['payload'] ?? null);
     $prettyResponse = Dashboard::prettyJson($log['response'] ?? null);
 
+    $outbound    = ($log['direction'] ?? 'inbound') === 'outbound';
+    $exchange    = array_filter([
+        'Consumer (client)'        => $log['client'] ?? null,
+        'Service'                  => $log['service'] ?? null,
+        'Message ID (X-Road-Id)'   => $log['message_id'] ?? null,
+        'Correlation ID'           => $log['correlation_id'] ?? null,
+        'End user (X-Road-UserId)' => $log['exchange_user'] ?? null,
+        'Represented party'        => $log['represented_party'] ?? null,
+        'X-Road-Request-Hash'      => $log['xroad_request_hash'] ?? null,
+    ]);
+    $related     = $related ?? [];
+
     $title       = 'API log ' . $id;
     $heading     = 'Log entry';
     $subheading  = $log['logged_at'] ?? null;
@@ -26,6 +38,7 @@
 
 <div class="card mb-3">
     <div class="card-header d-flex flex-wrap gap-2 align-items-center">
+        <span class="badge {{ $outbound ? 'text-bg-warning' : 'text-bg-info' }}"><i class="la {{ $outbound ? 'la-arrow-up' : 'la-arrow-down' }}"></i> {{ $outbound ? 'Outbound' : 'Inbound' }}</span>
         <span class="{{ Dashboard::methodBadge($method) }} apilogger-method">{{ $method }}</span>
         <span class="{{ Dashboard::statusBadge($status) }}">{{ $status ?? '—' }}</span>
         <span class="fw-bold text-break">{{ $log['url'] ?? '' }}</span>
@@ -70,6 +83,71 @@
     </div>
 </div>
 
+@if($exchange)
+<div class="card mb-3">
+    <div class="card-header"><h3 class="card-title mb-0"><i class="la la-exchange-alt me-1"></i> Data exchange</h3></div>
+    <div class="card-body">
+        <div class="row g-3">
+            @foreach($exchange as $label => $value)
+                <div class="col-md-6">
+                    <div class="text-secondary small text-uppercase">{{ $label }}</div>
+                    <div class="font-monospace small text-break">
+                        @if($label === 'Correlation ID')
+                            <a href="{{ route('apilogger.index', ['q' => $value]) }}" title="All entries with this correlation id">{{ $value }}</a>
+                        @else
+                            {{ $value }}
+                        @endif
+                    </div>
+                    @if(in_array($label, ['Consumer (client)', 'Service'], true) && ($parts = \GDI\ApiLogger\Support\Exchange::parts($value)))
+                        <div class="mt-1">
+                            @foreach($parts as $part => $partValue)
+                                <span class="badge text-bg-light border fw-normal me-1"><span class="text-secondary">{{ $part }}</span> {{ $partValue }}</span>
+                            @endforeach
+                        </div>
+                    @endif
+                </div>
+            @endforeach
+        </div>
+    </div>
+</div>
+@endif
+
+@if($related)
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title mb-0"><i class="la la-project-diagram me-1"></i> Same transaction <span class="text-secondary fw-normal">({{ count($related) }} other {{ count($related) === 1 ? 'entry' : 'entries' }} with this correlation id)</span></h3>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover table-vcenter card-table mb-0">
+            <tbody>
+                @foreach($related as $entry)
+                    @php
+                        $entryId  = $entry['log_id'] ?? $entry['id'] ?? null;
+                        $entryOut = ($entry['direction'] ?? 'inbound') === 'outbound';
+                    @endphp
+                    <tr>
+                        <td style="width:1%;"><i class="la {{ $entryOut ? 'la-arrow-up text-warning' : 'la-arrow-down text-info' }}"></i></td>
+                        <td style="width:1%;"><span class="{{ Dashboard::methodBadge($entry['method'] ?? null) }} apilogger-method">{{ $entry['method'] ?? '?' }}</span></td>
+                        <td style="width:1%;"><span class="{{ Dashboard::statusBadge($entry['status_code'] ?? null) }}">{{ $entry['status_code'] ?? '—' }}</span></td>
+                        <td class="apilogger-url" title="{{ $entry['url'] ?? '' }}">
+                            {{ $entry['url'] ?? '' }}
+                            @if(($entry['parent_log_id'] ?? null) === $id)
+                                <span class="badge text-bg-light border ms-1">called by this request</span>
+                            @elseif($entryId === ($log['parent_log_id'] ?? null))
+                                <span class="badge text-bg-light border ms-1">made this call</span>
+                            @endif
+                        </td>
+                        <td class="text-nowrap {{ Dashboard::durationClass($entry['duration'] ?? null) }}">{{ isset($entry['duration']) ? $entry['duration'] . ' ms' : '—' }}</td>
+                        <td class="text-secondary small text-nowrap">{{ $entry['logged_at'] ?? '' }}</td>
+                        <td class="text-end">@if($entryId)<a href="{{ route('apilogger.show', $entryId) }}" class="btn btn-sm btn-link"><i class="la la-eye"></i> View</a>@endif</td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+    </div>
+</div>
+@endif
+
 <div class="card mb-3">
     <div class="card-header d-flex justify-content-between align-items-center">
         <h3 class="card-title mb-0">Request payload</h3>
@@ -99,5 +177,37 @@
         <div class="card-body text-secondary">Response logging is disabled. Set <code>APILOGGER_LOG_RESPONSE=true</code> to enable it.</div>
     @endif
 </div>
+
+@if(!empty($audit))
+<div class="card mb-3">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h3 class="card-title mb-0"><i class="la la-shield-alt me-1"></i> Audit trail</h3>
+        @if($audit['status'] === 'valid')
+            <span class="badge text-bg-success"><i class="la la-check"></i> Verified</span>
+        @elseif($audit['status'] === 'invalid')
+            <span class="badge text-bg-danger"><i class="la la-exclamation-triangle"></i> Tampered</span>
+        @else
+            <span class="badge text-bg-secondary">Not audited</span>
+        @endif
+    </div>
+    <div class="card-body">
+        @foreach($audit['problems'] as $problem)
+            <div class="alert alert-danger py-2">{{ $problem }}</div>
+        @endforeach
+        @if($audit['status'] === 'unaudited')
+            <p class="text-secondary mb-0">This entry was logged before the audit trail was turned on.</p>
+        @else
+            <div class="row g-3 small">
+                @foreach(['request_hash' => 'Request body SHA-256 (as received)', 'response_hash' => 'Response body SHA-256 (as sent)', 'entry_hash' => 'Entry hash', 'previous_hash' => 'Previous entry hash'] as $field => $label)
+                    <div class="col-md-6">
+                        <div class="text-secondary text-uppercase">{{ $label }}</div>
+                        <div class="font-monospace text-break">{{ $log[$field] ?? '—' }}</div>
+                    </div>
+                @endforeach
+            </div>
+        @endif
+    </div>
+</div>
+@endif
 
 @endsection

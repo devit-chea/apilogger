@@ -39,6 +39,19 @@
         $prettyResponse = $decoded !== null ? json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : $response;
     }
 
+    $selfId   = $log['log_id'] ?? $log['id'] ?? null;
+    $outbound = ($log['direction'] ?? 'inbound') === 'outbound';
+    $related  = $related ?? [];
+    $exchange = array_filter([
+        'Consumer (client)'        => $log['client'] ?? null,
+        'Service'                  => $log['service'] ?? null,
+        'Message ID (X-Road-Id)'   => $log['message_id'] ?? null,
+        'Correlation ID'           => $log['correlation_id'] ?? null,
+        'End user (X-Road-UserId)' => $log['exchange_user'] ?? null,
+        'Represented party'        => $log['represented_party'] ?? null,
+        'X-Road-Request-Hash'      => $log['xroad_request_hash'] ?? null,
+    ]);
+
     $duration = $log['duration'] ?? null;
     $durationClass = 'duration ' . match(true) {
         $duration === null => '',
@@ -50,6 +63,7 @@
 
 {{-- Title row --}}
 <div class="flex items-center gap-3 mb-6" style="flex-wrap:wrap;">
+    <span class="{{ $outbound ? 'dir-out' : 'dir-in' }}" style="font-size:13px;font-weight:600;">{{ $outbound ? '↑ Outbound' : '↓ Inbound' }}</span>
     <span class="{{ $methodClass }}">{{ $method }}</span>
     <span class="{{ $statusClass }}">{{ $status ?? '—' }}</span>
     <span style="font-size:16px;font-weight:600;word-break:break-all;">{{ $log['url'] ?? '' }}</span>
@@ -101,6 +115,70 @@
     </div>
 </div>
 
+@if($exchange)
+<div class="card mb-4">
+    <div class="card-header"><h2>Data Exchange</h2></div>
+    <div class="card-body">
+        <div class="detail-grid">
+            @foreach($exchange as $label => $value)
+                <div class="detail-item">
+                    <label>{{ $label }}</label>
+                    <div class="value mono">
+                        @if($label === 'Correlation ID')
+                            <a href="{{ route('apilogger.index', ['q' => $value]) }}" style="color:var(--accent);">{{ $value }}</a>
+                        @else
+                            {{ $value }}
+                        @endif
+                    </div>
+                    @if(in_array($label, ['Consumer (client)', 'Service'], true))
+                        <div>
+                            @foreach(\GDI\ApiLogger\Support\Exchange::parts($value) as $part => $partValue)
+                                <span class="chip"><span class="text-muted">{{ $part }}</span> {{ $partValue }}</span>
+                            @endforeach
+                        </div>
+                    @endif
+                </div>
+            @endforeach
+        </div>
+    </div>
+</div>
+@endif
+
+@if($related)
+<div class="card mb-4">
+    <div class="card-header"><h2>Same Transaction <span class="text-muted" style="font-weight:400;">({{ count($related) }} other {{ count($related) === 1 ? 'entry' : 'entries' }} with this correlation id)</span></h2></div>
+    <div class="table-wrap">
+        <table>
+            <tbody>
+                @foreach($related as $entry)
+                    @php
+                        $entryId  = $entry['log_id'] ?? $entry['id'] ?? null;
+                        $entryOut = ($entry['direction'] ?? 'inbound') === 'outbound';
+                        $code     = $entry['status_code'] ?? null;
+                    @endphp
+                    <tr>
+                        <td class="{{ $entryOut ? 'dir-out' : 'dir-in' }}" style="width:1%;">{{ $entryOut ? '↑' : '↓' }}</td>
+                        <td style="width:1%;"><span class="method method-{{ strtoupper($entry['method'] ?? 'GET') }}">{{ $entry['method'] ?? '?' }}</span></td>
+                        <td style="width:1%;"><span class="status {{ !$code ? 'status-null' : ($code < 300 ? 'status-2xx' : ($code < 400 ? 'status-3xx' : ($code < 500 ? 'status-4xx' : 'status-5xx'))) }}">{{ $code ?? '—' }}</span></td>
+                        <td class="url-cell" title="{{ $entry['url'] ?? '' }}">
+                            {{ $entry['url'] ?? '' }}
+                            @if(($entry['parent_log_id'] ?? null) === $selfId)
+                                <span class="chip">called by this request</span>
+                            @elseif($entryId === ($log['parent_log_id'] ?? null))
+                                <span class="chip">made this call</span>
+                            @endif
+                        </td>
+                        <td class="duration" style="white-space:nowrap;">{{ isset($entry['duration']) ? $entry['duration'] . ' ms' : '—' }}</td>
+                        <td class="text-muted" style="font-size:12px;white-space:nowrap;">{{ $entry['logged_at'] ?? '' }}</td>
+                        <td>@if($entryId)<a href="{{ route('apilogger.show', $entryId) }}" class="btn btn-ghost btn-sm">View</a>@endif</td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+    </div>
+</div>
+@endif
+
 {{-- Payload --}}
 <div class="card mb-4">
     <div class="card-header">
@@ -136,6 +214,38 @@
         @endif
     </div>
 </div>
+
+@if(!empty($audit))
+<div class="card mb-4">
+    <div class="card-header">
+        <h2>Audit Trail</h2>
+        @if($audit['status'] === 'valid')
+            <span class="status status-2xx">Verified</span>
+        @elseif($audit['status'] === 'invalid')
+            <span class="status status-5xx">Tampered</span>
+        @else
+            <span class="status status-null">Not audited</span>
+        @endif
+    </div>
+    <div class="card-body">
+        @foreach($audit['problems'] as $problem)
+            <div class="alert alert-danger">{{ $problem }}</div>
+        @endforeach
+        @if($audit['status'] === 'unaudited')
+            <p class="text-muted">This entry was logged before the audit trail was turned on.</p>
+        @else
+            <div class="detail-grid">
+                @foreach(['request_hash' => 'Request body SHA-256 (as received)', 'response_hash' => 'Response body SHA-256 (as sent)', 'entry_hash' => 'Entry hash', 'previous_hash' => 'Previous entry hash'] as $field => $label)
+                    <div class="detail-item">
+                        <label>{{ $label }}</label>
+                        <div class="value mono">{{ $log[$field] ?? '—' }}</div>
+                    </div>
+                @endforeach
+            </div>
+        @endif
+    </div>
+</div>
+@endif
 
 <script>
 function copyToClipboard(id) {

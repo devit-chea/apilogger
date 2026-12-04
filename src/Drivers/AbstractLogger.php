@@ -2,10 +2,15 @@
 
 namespace GDI\ApiLogger\Drivers;
 
+use Carbon\CarbonInterface;
+use GDI\ApiLogger\Audit\HashChain;
+use GDI\ApiLogger\Contracts\ApiLoggerInterface;
+use GDI\ApiLogger\Rules\RuleRepository;
+use GDI\ApiLogger\Support\Exchange;
+use Illuminate\Http\Client\Request as ClientRequest;
+use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
-use GDI\ApiLogger\Rules\RuleRepository;
-use GDI\ApiLogger\Contracts\ApiLoggerInterface;
 
 abstract class AbstractLogger implements ApiLoggerInterface
 {
@@ -42,16 +47,28 @@ abstract class AbstractLogger implements ApiLoggerInterface
 
         $responseBody = null;
         $statusCode   = null;
+        $rawResponse  = null;
         if ($response instanceof \Symfony\Component\HttpFoundation\Response) {
-            $statusCode = $response->getStatusCode();
+            $statusCode  = $response->getStatusCode();
+            $rawResponse = $response->getContent();
             if (config('apilogger.log_response', true)) {
-                $responseBody = $this->prepareResponseBody($request, $response->getContent());
+                $responseBody = $this->prepareResponseBody($request, $rawResponse);
             }
         }
 
+        $audit = HashChain::enabled();
+
         // Extract Eloquent models touched during the request (if query log is on)
         return [
-            'id'          => $this->generateId(),
+            // The middleware picks the id and correlation id before the request runs (see ExchangeContext).
+            'id'             => $request->attributes->get('apilogger.log_id') ?? $this->generateId(),
+            'direction'      => 'inbound',
+            'parent_log_id'  => null,
+            'correlation_id' => $request->attributes->get('apilogger.correlation_id')
+                ?? Exchange::correlationFromHeaders($request->headers->all()),
+            ...$this->exchangeData($request),
+            'request_hash'   => $audit ? HashChain::body($request->getContent()) : null,
+            'response_hash'  => $audit ? HashChain::body(is_string($rawResponse) ? $rawResponse : null) : null,
             'method'      => $request->method(),
             'url'         => $this->truncateUrl($request->fullUrl()),
             'ip'          => $request->ip(),
@@ -71,6 +88,202 @@ abstract class AbstractLogger implements ApiLoggerInterface
             'models'      => implode(', ', $models),
             'user_id'     => auth()->id(),
             'logged_at'   => now()->toDateTimeString(),
+        ];
+    }
+
+    /**
+     * Data-exchange metadata of an inbound request: consumer (client), service, message id, X-Road user and
+     * represented party, read from the headers in config apilogger.exchange.headers (X-Road by default).
+     * Override it to fill them another way, e.g. from the authenticated partner when calls do not come
+     * through an exchange platform.
+     *
+     * @return array<string, string|null>
+     */
+    protected function exchangeData(Request $request): array
+    {
+        if (!config('apilogger.exchange.enabled', true)) {
+            return array_fill_keys(Exchange::FIELDS, null);
+        }
+
+        return Exchange::fromHeaders($request->headers->all());
+    }
+
+    /**
+     * Log entry for an outbound call made with Laravel's HTTP client (config apilogger.outbound), or [] to skip.
+     * $response is null when the connection failed.
+     */
+    public function buildOutboundLogData(
+        ClientRequest $request,
+        ?ClientResponse $response,
+        ?string $parentLogId,
+        ?string $correlationId,
+        ?float $durationMs = null,
+        ?string $error = null,
+    ): array {
+        $url  = $request->url();
+        $host = (string) parse_url($url, PHP_URL_HOST);
+        $path = ltrim((string) parse_url($url, PHP_URL_PATH), '/');
+
+        foreach ((array) config('apilogger.outbound.exclude_hosts', []) as $pattern) {
+            if (Str::is($pattern, $host)) {
+                return [];
+            }
+        }
+
+        // Storage rules match "<host>/<path>" for outbound calls, e.g. "10.0.0.5/r1/CAMBODIA/*".
+        $target  = $host . '/' . $path;
+        $payload = $this->prepareBody($request->body(), $this->keysForTarget(null, $target, 'payload'), 'payload');
+
+        $rawResponse  = $response?->body();
+        $responseBody = $error;
+        if ($response !== null && config('apilogger.log_response', true)) {
+            $responseBody = $this->prepareBody($rawResponse, $this->keysForTarget(null, $target, 'response'), 'response');
+        }
+
+        // X-Road: the client is in the request headers, the service in the URL, the message id and
+        // request hash come back in the response headers.
+        $exchange = array_fill_keys(Exchange::FIELDS, null);
+        if (config('apilogger.exchange.enabled', true)) {
+            $exchange = Exchange::fromHeaders(array_merge($response?->headers() ?? [], $request->headers()));
+            $exchange['service'] ??= Exchange::serviceFromXRoadPath($path);
+            if ($response !== null) {
+                $fromResponse = Exchange::fromHeaders($response->headers());
+                $exchange['message_id']         = $fromResponse['message_id'] ?? $exchange['message_id'];
+                $exchange['xroad_request_hash'] = $fromResponse['xroad_request_hash'] ?? $exchange['xroad_request_hash'];
+            }
+        }
+
+        $audit = HashChain::enabled();
+
+        return [
+            'id'               => $this->generateId(),
+            'direction'        => 'outbound',
+            'parent_log_id'    => $parentLogId,
+            'correlation_id'   => $correlationId,
+            ...$exchange,
+            'request_hash'     => $audit ? HashChain::body($request->body()) : null,
+            'response_hash'    => $audit ? HashChain::body($rawResponse) : null,
+            'method'           => strtoupper($request->method()),
+            'url'              => $this->truncateUrl($url),
+            'ip'               => filter_var($host, FILTER_VALIDATE_IP) ? $host : null, // the host is in the URL
+            'status_code'      => $response?->status(),
+            'duration'         => $durationMs !== null ? round($durationMs, 2) : null,
+            'payload'          => $payload,
+            'response'         => $responseBody,
+            'response_headers' => config('apilogger.log_response_headers', false) && $response
+                ? json_encode($response->headers())
+                : null,
+            'payload_raw'      => null,
+            'headers'          => config('apilogger.log_request_headers', false)
+                ? json_encode($this->maskHeaders($request->headers()))
+                : null,
+            'controller'       => null,
+            'action'           => null,
+            'models'           => '',
+            'user_id'          => auth()->id(),
+            'logged_at'        => now()->toDateTimeString(),
+        ];
+    }
+
+    /**
+     * Prepare a raw body for storage, as for inbound requests: keep the configured keys, mask hidden
+     * fields (payload) or remove excluded keys (response), then cut to the max length.
+     */
+    protected function prepareBody(?string $body, array|false|null $keys, string $type): ?string
+    {
+        if ($body === null || $body === '' || $keys === false) {
+            return null;
+        }
+
+        if ($type === 'response') {
+            $body = $this->filterResponse($body, $keys);
+            $max  = (int) config('apilogger.max_response_length', 5000);
+        } else {
+            $data = json_decode($body, true);
+            if (is_array($data)) {
+                if ($keys !== null) {
+                    $data = $this->onlyKeys($data, $keys);
+                }
+                $body = json_encode($this->filterHidden($data), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: $body;
+            }
+            $max = (int) config('apilogger.max_payload_length', 5000);
+        }
+
+        return ($max > 0 && strlen($body) > $max)
+            ? substr($body, 0, $max) . '...[truncated]'
+            : $body;
+    }
+
+    /** Mask credentials in outbound request headers. */
+    protected function maskHeaders(array $headers): array
+    {
+        $secret = array_map('strtolower', (array) config('apilogger.outbound.masked_headers', ['authorization', 'cookie', 'x-api-key']));
+        foreach ($headers as $name => $value) {
+            if (in_array(strtolower((string) $name), $secret, true)) {
+                $headers[$name] = ['***'];
+            }
+        }
+
+        return $headers;
+    }
+
+    // -------------------------------------------------------------------------
+    // Optional driver features. The database and file drivers implement them; a custom driver
+    // that extends this class gets these empty defaults.
+    // -------------------------------------------------------------------------
+
+    /** Other entries with the same correlation id (the request and the calls it made), oldest first. */
+    public function byCorrelation(string $correlationId, int $limit = 50): array
+    {
+        return [];
+    }
+
+    /** Entries matching the dashboard filters, without bodies, newest first, for export. */
+    public function export(array $filters = []): iterable
+    {
+        return [];
+    }
+
+    /** Delete entries logged before $before. Returns the number deleted. */
+    public function prune(CarbonInterface $before): int
+    {
+        return 0;
+    }
+
+    /**
+     * Call statistics since $since, grouped by 'client' or 'service'.
+     *
+     * @return array{totals: array, groups: array}
+     */
+    public function stats(CarbonInterface $since, string $groupBy = 'service', ?string $direction = null, int $limit = 15): array
+    {
+        return ['totals' => self::emptyStats(), 'groups' => []];
+    }
+
+    public static function emptyStats(): array
+    {
+        return ['calls' => 0, 'errors' => 0, 'error_rate' => null, 'avg_ms' => null, 'p95_ms' => null, 'max_ms' => null];
+    }
+
+    /** Statistics for a list of [status_code, duration] rows (file driver, p95 for the database driver). */
+    public static function summarise(array $statuses, array $durations): array
+    {
+        $calls = count($statuses);
+        if ($calls === 0) {
+            return self::emptyStats();
+        }
+        $errors = count(array_filter($statuses, fn ($s) => $s === null || (int) $s >= 400 || (int) $s === 0));
+        $durations = array_values(array_filter($durations, fn ($d) => $d !== null));
+        sort($durations);
+        $n = count($durations);
+
+        return [
+            'calls'      => $calls,
+            'errors'     => $errors,
+            'error_rate' => round($errors * 100 / $calls, 1),
+            'avg_ms'     => $n ? round(array_sum($durations) / $n, 1) : null,
+            'p95_ms'     => $n ? round((float) $durations[(int) floor(0.95 * ($n - 1))], 1) : null,
+            'max_ms'     => $n ? round((float) $durations[$n - 1], 1) : null,
         ];
     }
 
@@ -187,9 +400,12 @@ abstract class AbstractLogger implements ApiLoggerInterface
      */
     protected function keysFor(Request $request, string $type): array|false|null
     {
-        $name = $request->route()?->getName();
-        $path = $request->path();
+        return $this->keysForTarget($request->route()?->getName(), $request->path(), $type);
+    }
 
+    /** keysFor() for a route name and path; outbound calls pass no name and "<host>/<path>". */
+    protected function keysForTarget(?string $name, string $path, string $type): array|false|null
+    {
         foreach (app(RuleRepository::class)->rulesFor($type) as $rule) {
             $pattern = $rule['pattern'];
             if (($name !== null && Str::is($pattern, $name)) || Str::is(ltrim($pattern, '/'), $path)) {

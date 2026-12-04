@@ -12,8 +12,11 @@ Route::prefix($prefix)
     ->name('apilogger.')
     ->group(function () {
         Route::get('/',             [ApiLoggerController::class, 'index'])->name('index');
+        Route::get('/export',       [ApiLoggerController::class, 'export'])->name('export');
+        Route::get('/stats',        [ApiLoggerController::class, 'stats'])->name('stats');
 
-        // Storage rules. Registered before /{id} so "rules" is not taken as a log id.
+        // Fixed paths (export, stats, rules) are registered before /{id} so they are not taken as a log id.
+        // Storage rules.
         Route::get('/rules',                [ApiLoggerRuleController::class, 'index'])->name('rules.index');
         Route::get('/rules/create',         [ApiLoggerRuleController::class, 'create'])->name('rules.create');
         Route::post('/rules',               [ApiLoggerRuleController::class, 'store'])->name('rules.store');
