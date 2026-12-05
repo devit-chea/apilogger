@@ -259,7 +259,13 @@
         .chip { display:inline-block; background:var(--surface2); border:1px solid var(--border); border-radius:4px; padding:1px 8px; font-size:12px; margin:2px 2px 2px 0; }
         .stat-grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:16px; }
         @media (max-width: 768px) { .stat-grid { grid-template-columns:repeat(2, 1fr); } }
-        .stat-value { font-size:24px; font-weight:700; }
+        .stat-value { font-size:24px; font-weight:700; margin:2px 0; }
+        .stat-label { font-size:11px; color:var(--text-muted); text-transform:uppercase; letter-spacing:.05em; }
+        .seg a + a { border-left:1px solid var(--border); }
+        .not-set { color:var(--text-muted); font-style:italic; }
+        .text-red { color:var(--red); }
+        .text-yellow { color:var(--yellow); }
+        .text-green { color:var(--green); }
         .bar { height:6px; background:var(--surface2); border-radius:3px; overflow:hidden; }
         .bar > span { display:block; height:100%; background:var(--accent); }
         .seg { display:inline-flex; border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; }

@@ -142,6 +142,10 @@ if (function_exists('backpack_view')) {
     app('view')->getFinder()->prependNamespace('backpack.ui', $stubDir);
     $userClass = config('backpack.base.user_model_fqn', config('auth.providers.users.model'));
     $user = (new $userClass())->forceFill(['id' => 1, 'name' => 'Checker', 'email' => 'c@example.test']);
+    // A host top bar may show the user's roles (core-api-v3: Spatie getRoleNames()); no roles table here.
+    if (method_exists($user, 'roles')) {
+        $user->setRelation('roles', collect());
+    }
     auth(backpack_guard_name())->setUser($user);
 
     $r = send('GET', '/apilogger/' . $in?->log_id);

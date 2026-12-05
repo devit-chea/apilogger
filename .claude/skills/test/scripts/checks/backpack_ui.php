@@ -30,6 +30,10 @@ app('view')->getFinder()->prependNamespace('backpack.ui', $stubDir);
 $userClass = config('backpack.base.user_model_fqn', config('auth.providers.users.model'));
 $user = new $userClass();
 $user->forceFill(['id' => 1, 'name' => 'Checker', 'email' => 'checker@example.test']);
+// A host top bar may show the user's roles (core-api-v3: Spatie getRoleNames()); no roles table here.
+if (method_exists($user, 'roles')) {
+    $user->setRelation('roles', collect());
+}
 auth(backpack_guard_name())->setUser($user);
 auth()->setUser($user);
 
@@ -68,7 +72,9 @@ foreach ($pages as $label => [$uri, $expect]) {
 }
 
 $html = (string) send('GET', '/apilogger')->getContent();
-check('backpack: breadcrumbs and nav tabs', str_contains($html, 'breadcrumb') && str_contains($html, 'Storage rules'));
+// Breadcrumbs are up to the host's layout (core-api-v3's own layout shows the last one as the top-bar title instead).
+check('backpack: breadcrumbs (or their title) and nav tabs',
+    (str_contains($html, 'breadcrumb') || str_contains($html, 'API logs')) && str_contains($html, 'Statistics') && str_contains($html, 'Storage rules'));
 
 $response = send('GET', '/apilogger/rules/create?type=payload');
 check('backpack: create form preselects ?type', str_contains((string) $response->getContent(), 'value="payload"  selected'));

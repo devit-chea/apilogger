@@ -150,7 +150,7 @@ check('stats totals', $stats['totals']['calls'] === 3 && $stats['totals']['error
 check('stats per consumer', ($byClient['CAMBODIA/GOV/M1/A']['calls'] ?? 0) === 2 && ($byClient['CAMBODIA/COM/M2/B']['error_rate'] ?? null) == 100.0, json_encode($stats['groups']));
 check('stats p95 and max', $stats['totals']['p95_ms'] !== null && $stats['totals']['max_ms'] == 30.0, json_encode($stats['totals']));
 $page = (string) send('GET', '/apilogger/stats?period=7d&group=client')->getContent();
-check('stats page renders', str_contains($page, 'CAMBODIA/GOV/M1/A') && str_contains($page, 'By consumer'));
+check('stats page renders', str_contains($page, 'CAMBODIA/GOV/M1/A') && str_contains($page, 'Top consumers'));
 
 // --- File driver: same features in memory
 $path = 'logs/apilogger-check-' . getmypid() . '.json';
