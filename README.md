@@ -93,6 +93,7 @@ php artisan migrate
 | `queue.enabled` | `false` | Enable async logging via queue |
 | `queue.connection` | `default` | Queue connection to use |
 | `queue.queue` | `default` | Queue name to push jobs to |
+| `after_response` | `true` | Save entries after the response has been sent (the middleware's `terminate` step), so logging adds no time to the response. Outbound calls made during the request are saved with it. Env `APILOGGER_AFTER_RESPONSE` |
 
 You can also set these via `.env`:
 
@@ -110,6 +111,7 @@ APILOGGER_QUEUE_NAME=logs
 | `log_response` | `true` | Whether to capture response body |
 | `log_request_headers` | `false` | Whether to capture request headers |
 | `log_response_headers` | `false` | Whether to capture response headers |
+| `detect_models` | `true` | Fill the `models` column from Laravel's query log (keeps every query of the request in memory; turn off for busy APIs). Env `APILOGGER_DETECT_MODELS` |
 
 ### Data Truncation Settings
 

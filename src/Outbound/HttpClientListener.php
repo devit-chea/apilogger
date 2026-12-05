@@ -7,6 +7,7 @@ use GDI\ApiLogger\Drivers\AbstractLogger;
 use GDI\ApiLogger\Support\Exchange;
 use GDI\ApiLogger\Support\ExchangeContext;
 use GDI\ApiLogger\Support\LogWriter;
+use GDI\ApiLogger\Support\PendingLogs;
 use Illuminate\Http\Client\Events\ConnectionFailed;
 use Illuminate\Http\Client\Events\RequestSending;
 use Illuminate\Http\Client\Events\ResponseReceived;
@@ -17,7 +18,8 @@ use Illuminate\Http\Client\Response;
  * Logs calls made with Laravel's HTTP client (config apilogger.outbound.enabled): gateway → upstream
  * provider, gateway → X-Road / CamDX security server. Each attempt (retries included) is one entry with
  * direction "outbound", linked to the inbound request being handled by parent_log_id and correlation_id.
- * Calls made outside a logged request (queue jobs, commands) get their own correlation id.
+ * Calls made outside a logged request (queue jobs, commands) get their own correlation id and are saved at once;
+ * calls made inside one wait in PendingLogs until its response has been sent (apilogger.after_response).
  */
 class HttpClientListener
 {
@@ -68,7 +70,12 @@ class HttpClientListener
                 $error,
             );
 
-            LogWriter::write($data);
+            if ($context->active() && PendingLogs::enabled()) {
+                // Saved with the request that made the call, after its response has been sent.
+                app(PendingLogs::class)->add($data);
+            } else {
+                LogWriter::write($data);
+            }
         } catch (\Throwable $e) {
             // Never let logging break the call
             logger()->error('[ApiLogger] Failed to log outbound call: ' . $e->getMessage());

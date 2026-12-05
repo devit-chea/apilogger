@@ -28,6 +28,28 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Write After the Response
+    |--------------------------------------------------------------------------
+    | Save the request's entry, and the outbound calls it made, after the response
+    | has been sent (the middleware's terminate step), so logging adds no time to
+    | the response. Set false to save before the response is returned.
+    |
+    */
+    'after_response' => env('APILOGGER_AFTER_RESPONSE', true),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Detect Models
+    |--------------------------------------------------------------------------
+    | Fill the "models" column by turning on Laravel's query log during the request
+    | and reading table names from it. It keeps every query of the request in memory:
+    | turn it off for busy or query-heavy APIs.
+    |
+    */
+    'detect_models' => env('APILOGGER_DETECT_MODELS', true),
+
+    /*
+    |--------------------------------------------------------------------------
     | Log File Path
     |--------------------------------------------------------------------------
     | Used when driver is set to "file". Path is relative to storage_path().

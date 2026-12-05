@@ -610,11 +610,14 @@ abstract class AbstractLogger implements ApiLoggerInterface
 
     /**
      * Attempt to extract model class names from the DB query log.
-     * Requires DB::enableQueryLog() to be called earlier (done in middleware).
+     * Requires DB::enableQueryLog() to be called earlier (done in middleware when apilogger.detect_models is on).
      */
     protected function extractModels(): array
     {
         $models = [];
+        if (!config('apilogger.detect_models', true)) {
+            return $models;
+        }
         try {
             $queries = \DB::getQueryLog();
             foreach ($queries as $query) {

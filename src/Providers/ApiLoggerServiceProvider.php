@@ -8,6 +8,7 @@ use GDI\ApiLogger\Console\PruneLogsCommand;
 use GDI\ApiLogger\Console\VerifyAuditCommand;
 use GDI\ApiLogger\Outbound\HttpClientListener;
 use GDI\ApiLogger\Support\ExchangeContext;
+use GDI\ApiLogger\Support\PendingLogs;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Events\MigrationsEnded;
 use Illuminate\Http\Client\Events\ConnectionFailed;
@@ -47,6 +48,7 @@ class ApiLoggerServiceProvider extends ServiceProvider
 
         // The inbound request being logged (reset per request / job)
         $this->app->scoped(ExchangeContext::class);
+        $this->app->scoped(PendingLogs::class);
         $this->app->singleton(HttpClientListener::class);
 
         // Register middleware alias
