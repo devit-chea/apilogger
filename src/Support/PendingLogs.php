@@ -19,14 +19,15 @@ class PendingLogs
         return (bool) config('apilogger.after_response', true);
     }
 
-    /** @param bool $first put it before the entries already waiting (the inbound request before its calls) */
-    public function add(array $data, bool $first = false): void
+    /**
+     * Entries are saved in the order they were added: the outbound calls as they finish, then the request
+     * that made them, the same row order as when they were saved at once (the request has the highest id).
+     */
+    public function add(array $data): void
     {
-        if ($data === []) {
-            return;
+        if ($data !== []) {
+            $this->entries[] = $data;
         }
-
-        $first ? array_unshift($this->entries, $data) : $this->entries[] = $data;
     }
 
     public function count(): int

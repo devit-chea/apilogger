@@ -57,9 +57,9 @@ check('after_response: request + 2 calls waiting', app(PendingLogs::class)->coun
 $kernel->terminate($request, $response); // the kernel finds the middleware through the request's route
 $rows = ApiLogger::orderBy('id')->get();
 check('after_response: all saved on terminate', $rows->count() === 3 && app(PendingLogs::class)->count() === 0, (string) $rows->count());
-check('after_response: request saved first, its calls linked to it',
-    $rows[0]->direction === 'inbound' && $rows[1]->direction === 'outbound' && $rows[1]->parent_log_id === $rows[0]->log_id
-    && $rows[2]->parent_log_id === $rows[0]->log_id, $rows->pluck('direction')->implode(','));
+check('after_response: same row order as saving at once (calls, then the request), calls linked to it',
+    $rows[0]->direction === 'outbound' && $rows[1]->direction === 'outbound' && $rows[2]->direction === 'inbound'
+    && $rows[0]->parent_log_id === $rows[2]->log_id && $rows[1]->parent_log_id === $rows[2]->log_id, $rows->pluck('direction')->implode(','));
 
 // A failing save does not lose the others or reach the caller
 app(PendingLogs::class)->add(['id' => 'bad', 'method' => str_repeat('x', 5000), 'url' => null]); // url NOT NULL

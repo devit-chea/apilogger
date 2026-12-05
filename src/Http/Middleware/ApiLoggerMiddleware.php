@@ -62,7 +62,7 @@ class ApiLoggerMiddleware
                 if (!empty($data)) {
                     if (PendingLogs::enabled()) {
                         // Saved in terminate(), after the response has been sent.
-                        app(PendingLogs::class)->add($data, first: true);
+                        app(PendingLogs::class)->add($data);
                     } else {
                         LogWriter::write($data);
                     }
