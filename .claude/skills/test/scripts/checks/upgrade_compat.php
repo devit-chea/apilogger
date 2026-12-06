@@ -4,7 +4,8 @@
  * without the exchange columns, a published config without the `stats` block, migrating later, rolling back.
  * Logging, the dashboard and the commands must keep working at every step, and the figures must not change.
  */
-$overrides = ['apilogger.driver' => 'db', 'apilogger.payload_rules' => [], 'apilogger.response_rules' => []];
+$overrides = ['apilogger.driver' => 'db', 'apilogger.payload_rules' => [], 'apilogger.response_rules' => [],
+    'apilogger.payload_keys' => [], 'apilogger.response_keys' => [], 'apilogger.rules.database' => false];
 require __DIR__ . '/../bootstrap.php';
 
 use GDI\ApiLogger\Drivers\DatabaseLogger;
@@ -110,7 +111,41 @@ $migration->up();
 $migration->up();
 check('migration: running up twice is harmless', Schema::hasTable('api_logger_stats'));
 
-// --- 4. Driver subclasses from 2.4 that call the old percentile() still work
+// --- 4. A table from 1.x: bodies still in api_loggers columns (payload, response, ...), same migration name as 2.x
+DB::purge('sqlite');
+DB::reconnect('sqlite');
+DatabaseLogger::flushColumnCache();
+Schema::create('migrations', function ($t) { $t->increments('id'); $t->string('migration'); $t->integer('batch'); });
+DB::table('migrations')->insert(['migration' => '2026_01_01_000000_create_api_loggers_table', 'batch' => 1]);
+Schema::create('api_loggers', function ($t) {
+    $t->id(); $t->string('log_id')->unique(); $t->string('method', 10); $t->text('url'); $t->string('ip', 45)->nullable();
+    $t->unsignedSmallInteger('status_code')->nullable()->index(); $t->float('duration')->nullable();
+    $t->longText('payload')->nullable(); $t->longText('payload_raw')->nullable(); $t->longText('response')->nullable();
+    $t->longText('response_headers')->nullable(); $t->text('headers')->nullable();
+    $t->string('controller')->nullable(); $t->string('action')->nullable(); $t->string('models')->nullable();
+    $t->unsignedBigInteger('user_id')->nullable()->index(); $t->timestamp('logged_at')->useCurrent(); $t->index('method'); $t->index('logged_at');
+});
+DB::table('api_loggers')->insert(['log_id' => 'log_v1', 'method' => 'GET', 'url' => 'http://x/v1', 'status_code' => 200,
+    'payload' => '{"old":"payload"}', 'response' => '{"old":"response"}', 'logged_at' => now()->subDay()->toDateTimeString()]);
+Artisan::call('migrate', ['--path' => $pkgMigrations, '--realpath' => true, '--force' => true]);
+DatabaseLogger::flushColumnCache();
+check('1.x table: the 2.x migrations run on it', Schema::hasTable('api_logger_responses') && Schema::hasColumn('api_loggers', 'service') && Schema::hasTable('api_logger_stats'));
+app('router')->middleware('apilogger')->post('/compat-post', fn () => response()->json(['new' => 'response']))->name('compat.post');
+app('router')->getRoutes()->refreshNameLookups();
+send('POST', '/compat-post', ['new' => 'payload']);
+$new = ApiLogger::where('url', 'like', '%compat-post%')->latest('id')->first();
+$old = $logger->find('log_v1');
+$fresh = $new ? $logger->find($new->log_id) : null;
+check('1.x table: old entry shows its bodies from the old columns', str_contains((string) $old['payload'], 'old') && str_contains((string) $old['response'], '"old":"response"'), json_encode($old['response'] ?? null));
+check('1.x table: new entry shows its bodies from api_logger_responses', $fresh && str_contains((string) $fresh['payload'], 'new') && str_contains((string) $fresh['response'], 'new'), json_encode($fresh['response'] ?? null));
+check('1.x table: detail pages render', send('GET', '/apilogger/log_v1')->getStatusCode() === 200 && $new && send('GET', '/apilogger/' . $new->log_id)->getStatusCode() === 200);
+DB::statement("INSERT INTO api_logger_responses (api_logger_id, payload, payload_raw, response, response_headers, headers)
+    SELECT l.id, l.payload, l.payload_raw, l.response, l.response_headers, l.headers FROM api_loggers l
+    WHERE NOT EXISTS (SELECT 1 FROM api_logger_responses r WHERE r.api_logger_id = l.id)"); // the UPGRADE.md copy
+check('1.x table: UPGRADE.md copy moves the old bodies', DB::table('api_logger_responses')->where('payload', '{"old":"payload"}')->exists()
+    && str_contains((string) $logger->find('log_v1')['response'], '"old":"response"'));
+
+// --- 5. Driver subclasses from 2.4 that call the old percentile() still work
 $sub = new class extends DatabaseLogger {
     public function oldP95(): ?float { return $this->percentile(fn () => ApiLogger::query(), null); }
 };

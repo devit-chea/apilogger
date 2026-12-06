@@ -110,12 +110,13 @@ class DatabaseLogger extends AbstractLogger
         $data = $log->toArray();
         $data['logged_at'] = $log->getRawOriginal('logged_at');
 
-        if ($log->response) {
-            $data['response'] = $log->response->response;
-            $data['response_headers'] = $log->response->response_headers;
-            $data['payload'] = $log->response->payload;
-            $data['payload_raw'] = $log->response->payload_raw;
-            $data['headers'] = $log->response->headers;
+        // The bodies live in api_logger_responses. Tables upgraded from 1.x may still have body columns of the same
+        // names on api_loggers: read the relation explicitly (a `response` column would hide it), and fall back to
+        // those columns for entries logged before the upgrade, which have no api_logger_responses row.
+        $body  = $log->getRelationValue('response');
+        $own   = $log->getAttributes();
+        foreach (['response', 'response_headers', 'payload', 'payload_raw', 'headers'] as $field) {
+            $data[$field] = $body ? $body->{$field} : ($own[$field] ?? null);
         }
 
         return $data;
@@ -459,7 +460,8 @@ class DatabaseLogger extends AbstractLogger
         $row = $log->getAttributes();
         $row['logged_at'] = $log->getRawOriginal('logged_at');
 
-        $hash = HashChain::entryHash($row, $log->response?->payload, $log->response?->response, $log->previous_hash);
+        $body = $log->getRelationValue('response'); // not $log->response: a 1.x `response` column would hide the relation
+        $hash = HashChain::entryHash($row, $body?->payload, $body?->response, $log->previous_hash);
         if (!hash_equals((string) $log->entry_hash, $hash)) {
             $problems[] = "{$log->log_id}: content changed since it was logged (entry hash mismatch).";
         }

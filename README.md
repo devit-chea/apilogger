@@ -27,6 +27,8 @@ Supports both **file** and **database** drivers, a built-in dashboard, and is fu
 
 ## Installation
 
+Upgrading from an older version? Follow [UPGRADE.md](UPGRADE.md).
+
 ### 1. Place the package in your project
 
 For an internal package, add it to your project's `packages/` directory and register it in `composer.json`:
@@ -440,20 +442,9 @@ The scheduled prune needs Laravel's scheduler running (`php artisan schedule:run
 - **Export**: the list page exports the entries matching its filters as CSV (UTF-8 with BOM, spreadsheet formulas neutralised) or JSON lines, without bodies: `/apilogger/export?format=csv&client=...`
 - **Statistics**: `/apilogger/stats` shows calls, errors, error rate, average, 95th percentile and maximum duration over 24 hours to 90 days, per service or per consumer, inbound, outbound or both. Full hours are read from the hourly summary that `apilogger:rollup` fills (`api_logger_stats`, database driver, scheduled hourly), so the page stays fast however many entries there are; hours not summarised yet are read from the log itself. The summary is kept after the entries are pruned (`stats.keep_days`). The 95th percentile is estimated from duration ranges (5 ms … 30 s), so it can differ slightly from the exact value.
 
-### Upgrading to 2.5
+### Upgrading
 
-Run `php artisan migrate` (creates `api_logger_stats`), then `php artisan apilogger:rollup` once to summarise the existing entries (it can take a while on a large table; later runs only do the new hours). Keep Laravel's scheduler running for the hourly run. Until then, the Statistics page reads the log itself, as before.
-
-### Upgrading to 2.3
-
-Run `php artisan migrate`: it adds the new columns to `api_loggers` and creates `api_logger_chain`. Until it has run, logging continues without the new fields. A driver that overrode `save()` to add its own columns should override `columns(array $data)` instead:
-
-```php
-protected function columns(array $data): array
-{
-    return parent::columns($data) + ['tenant_id' => $data['tenant_id'] ?? null];
-}
-```
+See [UPGRADE.md](UPGRADE.md) for the steps from each version to the next (1.x to 2.0 through 2.5), what changes in each, and how to go back.
 
 ---
 

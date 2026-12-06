@@ -42,6 +42,8 @@ The interface has four methods: `save`, `all` (returns a paginator; the views ex
 
 ## Gotchas in current code
 
+- Tables upgraded from 1.x can still have `payload`/`response`/`headers` columns on `api_loggers`; a `response` column hides the `response` relation, so read it with `getRelationValue('response')`, never `$log->response`. `UPGRADE.md` holds the per-version upgrade steps: add a section when a release needs `migrate`, config or behaviour changes.
+
 - `composer.json` declares a facade alias `GDI\ApiLogger\Facades\ApiLogger`, but no `src/Facades` directory exists.
 - Blade views must not declare global functions in `@php` (a second render in the same process, e.g. tests, Octane or queue workers, is a fatal "Cannot redeclare"); use closures.
 - Route include/exclude entries are used both as substrings and as raw regex bodies (`'/' . $route . '/'`), so `/` or other regex metacharacters in a config value can cause `preg_match` warnings.
