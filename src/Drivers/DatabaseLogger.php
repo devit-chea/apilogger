@@ -228,6 +228,26 @@ class DatabaseLogger extends AbstractLogger
         ];
     }
 
+    /**
+     * Exact 95th percentile of duration, by offset into the sorted durations (2.4 and earlier).
+     *
+     * @deprecated 2.5 stats() estimates it from duration ranges (StatsAggregate); kept for drivers that extend this class.
+     */
+    protected function percentile(callable $base, ?callable $scope): ?float
+    {
+        $query = $base()->whereNotNull('duration');
+        if ($scope) {
+            $scope($query);
+        }
+        $n = (clone $query)->count();
+        if ($n === 0) {
+            return null;
+        }
+        $value = $query->orderBy('duration')->offset((int) floor(0.95 * ($n - 1)))->limit(1)->value('duration');
+
+        return $value !== null ? round((float) $value, 1) : null;
+    }
+
     /** api_loggers rows logged in [$from, $to), aggregated per $groupBy value. */
     protected function rawStats(string $groupBy, ?string $direction, CarbonInterface $from, ?CarbonInterface $to): iterable
     {

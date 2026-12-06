@@ -27,9 +27,11 @@ class RollupStatsCommand extends Command
             return self::FAILURE;
         }
         if (!Schema::hasTable('api_logger_stats')) {
-            $this->error('The api_logger_stats table does not exist yet: run php artisan migrate.');
+            // Not a failure: right after composer update the scheduled run must not fail every hour until
+            // someone migrates. The Statistics page reads the log itself meanwhile.
+            $this->warn('Skipped: the api_logger_stats table does not exist yet (run php artisan migrate).');
 
-            return self::FAILURE;
+            return self::SUCCESS;
         }
 
         $verbose = $this->output->isVerbose();
