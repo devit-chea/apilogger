@@ -7,6 +7,7 @@ use Carbon\CarbonInterface;
 use GDI\ApiLogger\Audit\HashChain;
 use GDI\ApiLogger\Models\ApiLogger;
 use GDI\ApiLogger\Models\ApiLoggerResponse;
+use GDI\ApiLogger\Support\StatsAggregate;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Cache;
@@ -135,6 +136,9 @@ class DatabaseLogger extends AbstractLogger
         if (Schema::hasTable('api_logger_chain')) {
             DB::table('api_logger_chain')->delete();
         }
+        if ($this->statsTableExists()) {
+            DB::table('api_logger_stats')->delete();
+        }
     }
 
     public function byCorrelation(string $correlationId, int $limit = 50): array
@@ -176,65 +180,184 @@ class DatabaseLogger extends AbstractLogger
         return $deleted;
     }
 
+    /**
+     * Statistics since $since. Full hours already in the hourly summary (api_logger_stats, apilogger:rollup) are
+     * read from it; only the rest (the part of the first hour, and the hours not summarised yet) is read from
+     * api_loggers. Without the summary everything is read from api_loggers, with the same result.
+     */
     public function stats(CarbonInterface $since, string $groupBy = 'service', ?string $direction = null, int $limit = 15): array
     {
         $groupBy = in_array($groupBy, ['client', 'service', 'method', 'status_code'], true) ? $groupBy : 'service';
         if (!$this->hasColumn($groupBy)) {
             return ['totals' => self::emptyStats(), 'groups' => []];
         }
+        $direction = $direction && $this->hasColumn('direction') ? $direction : null;
 
-        $base = fn () => ApiLogger::query()
-            ->where('logged_at', '>=', $since)
-            ->when($direction && $this->hasColumn('direction'), fn ($q) => $q->where('direction', $direction));
+        $since  = Carbon::parse($since);
+        $groups = [];
+        $summarisedUntil = in_array($groupBy, ['client', 'service'], true) ? $this->summarisedUntil() : null;
+        $firstFullHour   = $since->copy()->startOfHour()->lt($since) ? $since->copy()->startOfHour()->addHour() : $since->copy();
 
-        $errorSql = 'SUM(CASE WHEN status_code IS NULL OR status_code = 0 OR status_code >= 400 THEN 1 ELSE 0 END)';
-        $select   = "COUNT(*) AS calls, {$errorSql} AS errors, AVG(duration) AS avg_ms, MAX(duration) AS max_ms";
+        if ($summarisedUntil && $summarisedUntil->gt($firstFullHour)) {
+            $this->addRows($groups, $this->rawStats($groupBy, $direction, $since, $firstFullHour));
+            $this->addRows($groups, DB::table('api_logger_stats')
+                ->selectRaw('label, ' . StatsAggregate::summedSelect())
+                ->where('dimension', $groupBy)
+                ->where('hour', '>=', $firstFullHour)
+                ->where('hour', '<', $summarisedUntil)
+                ->when($direction, fn ($q) => $q->where('direction', $direction))
+                ->groupBy('label')
+                ->get());
+            $this->addRows($groups, $this->rawStats($groupBy, $direction, $summarisedUntil, null));
+        } else {
+            $this->addRows($groups, $this->rawStats($groupBy, $direction, $since, null));
+        }
 
-        $totals = $base()->selectRaw($select)->toBase()->first();
-        $groups = $base()->selectRaw("{$groupBy} AS label, {$select}")
-            ->groupBy($groupBy)
-            ->orderByDesc('calls')
-            ->limit($limit)
-            ->toBase()
-            ->get();
-
-        $format = function ($row, ?callable $scope) use ($base) {
-            $calls  = (int) ($row->calls ?? 0);
-            $errors = (int) ($row->errors ?? 0);
-
-            return [
-                'calls'      => $calls,
-                'errors'     => $errors,
-                'error_rate' => $calls ? round($errors * 100 / $calls, 1) : null,
-                'avg_ms'     => $row->avg_ms !== null ? round((float) $row->avg_ms, 1) : null,
-                'p95_ms'     => $calls ? $this->percentile($base, $scope) : null,
-                'max_ms'     => $row->max_ms !== null ? round((float) $row->max_ms, 1) : null,
-            ];
-        };
+        $totals = null;
+        foreach ($groups as $group) {
+            $totals = StatsAggregate::add($totals, $group['sums']);
+        }
+        uasort($groups, fn ($a, $b) => $b['sums']['calls'] <=> $a['sums']['calls']);
 
         return [
-            'totals' => $format($totals, null),
-            'groups' => $groups->map(fn ($row) => ['label' => $row->label] + $format(
-                $row,
-                fn ($q) => $row->label === null ? $q->whereNull($groupBy) : $q->where($groupBy, $row->label)
-            ))->all(),
+            'totals' => StatsAggregate::summary($totals),
+            'groups' => array_values(array_map(
+                fn ($g) => ['label' => $g['label']] + StatsAggregate::summary($g['sums']),
+                array_slice($groups, 0, $limit)
+            )),
         ];
     }
 
-    /** 95th percentile of duration, by offset into the sorted durations. */
-    protected function percentile(callable $base, ?callable $scope): ?float
+    /** api_loggers rows logged in [$from, $to), aggregated per $groupBy value. */
+    protected function rawStats(string $groupBy, ?string $direction, CarbonInterface $from, ?CarbonInterface $to): iterable
     {
-        $query = $base()->whereNotNull('duration');
-        if ($scope) {
-            $scope($query);
+        if ($to && $to->lte($from)) {
+            return [];
         }
-        $n = (clone $query)->count();
-        if ($n === 0) {
+
+        return ApiLogger::query()
+            ->selectRaw("{$groupBy} AS label, " . StatsAggregate::rawSelect())
+            ->where('logged_at', '>=', $from)
+            ->when($to, fn ($q) => $q->where('logged_at', '<', $to))
+            ->when($direction, fn ($q) => $q->where('direction', $direction))
+            ->groupBy($groupBy)
+            ->toBase()
+            ->get();
+    }
+
+    /** Adds aggregated rows (label + counters) to $groups, keyed by label. */
+    protected function addRows(array &$groups, iterable $rows): void
+    {
+        foreach ($rows as $row) {
+            $label = $row->label === null ? null : (string) $row->label;
+            $key   = $label ?? "\0";
+            $groups[$key] = [
+                'label' => $label,
+                'sums'  => StatsAggregate::add($groups[$key]['sums'] ?? null, StatsAggregate::fromRow($row)),
+            ];
+        }
+    }
+
+    /** End of the last summarised hour, or null when there is no summary to read (or it is turned off). */
+    protected function summarisedUntil(): ?CarbonInterface
+    {
+        if (!config('apilogger.stats.rollup', true) || !$this->statsTableExists()) {
             return null;
         }
-        $value = $query->orderBy('duration')->offset((int) floor(0.95 * ($n - 1)))->limit(1)->value('duration');
+        $last = DB::table('api_logger_stats')->max('hour');
 
-        return $value !== null ? round((float) $value, 1) : null;
+        return $last ? Carbon::parse($last)->addHour() : null;
+    }
+
+    protected function statsTableExists(): bool
+    {
+        try {
+            return Schema::hasTable('api_logger_stats');
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Fill the hourly summary (api_logger_stats) up to the start of the current hour. Each run computes the last
+     * summarised hour again (entries saved late, e.g. by a busy queue, are counted), then every later hour that
+     * has entries. With $rebuild every hour that still has entries is computed again. Summary rows older than
+     * stats.keep_days are deleted. Returns the number of hours computed.
+     */
+    public function rollup(bool $rebuild = false, ?callable $progress = null): int
+    {
+        if (!$this->statsTableExists()) {
+            return 0;
+        }
+        foreach (['direction', 'client', 'service'] as $column) {
+            if (!$this->hasColumn($column)) {
+                return 0;
+            }
+        }
+
+        $until = now()->startOfHour();
+        $last  = $rebuild ? null : DB::table('api_logger_stats')->max('hour');
+        $first = $last ?? ApiLogger::where('logged_at', '<', $until)->min('logged_at');
+        $hours = 0;
+
+        if ($first !== null) {
+            $hour = Carbon::parse($first)->startOfHour();
+            if ($rebuild) {
+                DB::table('api_logger_stats')->where('hour', '>=', $hour)->delete();
+            }
+
+            while ($hour->lt($until)) {
+                $this->rollupHour($hour);
+                $hours++;
+                if ($progress) {
+                    $progress($hour);
+                }
+
+                // Jump over hours without entries
+                $next     = $hour->copy()->addHour();
+                $nextLog  = ApiLogger::where('logged_at', '>=', $next)->where('logged_at', '<', $until)->min('logged_at');
+                if ($nextLog === null) {
+                    break;
+                }
+                $hour = Carbon::parse($nextLog)->startOfHour();
+            }
+        }
+
+        $keep = config('apilogger.stats.keep_days', 400);
+        if (is_numeric($keep) && (int) $keep > 0) {
+            DB::table('api_logger_stats')->where('hour', '<', now()->subDays((int) $keep)->startOfDay())->delete();
+        }
+
+        return $hours;
+    }
+
+    /** Replace the summary rows of one hour. */
+    protected function rollupHour(CarbonInterface $hour): void
+    {
+        $from = $hour->copy();
+        $to   = $hour->copy()->addHour();
+        $rows = [];
+
+        foreach (['service', 'client'] as $dimension) {
+            $result = ApiLogger::query()
+                ->selectRaw("direction, {$dimension} AS label, " . StatsAggregate::rawSelect())
+                ->where('logged_at', '>=', $from)
+                ->where('logged_at', '<', $to)
+                ->groupBy('direction', $dimension)
+                ->toBase()
+                ->get();
+            foreach ($result as $row) {
+                $rows[] = ['hour' => $from->toDateTimeString(), 'direction' => (string) ($row->direction ?? 'inbound'),
+                    'dimension' => $dimension, 'label' => $row->label] + StatsAggregate::fromRow($row);
+            }
+        }
+
+        DB::transaction(function () use ($from, $rows) {
+            DB::table('api_logger_stats')->where('hour', $from->toDateTimeString())->delete();
+            foreach (array_chunk($rows, 200) as $chunk) {
+                DB::table('api_logger_stats')->insert($chunk);
+            }
+        });
     }
 
     // -------------------------------------------------------------------------

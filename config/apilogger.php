@@ -394,4 +394,24 @@ return [
         'at'       => '02:30',
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Statistics Summary (database driver)
+    |--------------------------------------------------------------------------
+    | `php artisan apilogger:rollup` adds up every finished hour into the
+    | api_logger_stats table, so the Statistics page reads a few hundred
+    | summary rows instead of every log entry of the period. It runs hourly at
+    | `minute` through Laravel's scheduler (when schedule is true); entries not
+    | summarised yet are read from api_loggers, so the page is always complete.
+    | The summary outlives apilogger:prune and is kept for keep_days (null:
+    | forever). The 95th percentile is estimated from duration ranges.
+    |
+    */
+    'stats' => [
+        'rollup'    => env('APILOGGER_STATS_ROLLUP', true),
+        'schedule'  => env('APILOGGER_STATS_SCHEDULE', true),
+        'minute'    => 5,
+        'keep_days' => env('APILOGGER_STATS_KEEP_DAYS', 400),
+    ],
+
 ];

@@ -118,7 +118,7 @@
     @endif
     <div class="card-body text-muted" style="font-size:12px;border-top:1px solid var(--border);">
         Errors are responses with status 400 or above, and calls that got no response.
-        Durations: <span class="duration-fast">under 200 ms</span> · <span class="duration-medium">under 1 s</span> · <span class="duration-slow">1 s or more</span>, as in the logs list.
+        Durations: <span class="duration-fast">under 200 ms</span> · <span class="duration-medium">under 1 s</span> · <span class="duration-slow">1 s or more</span>, as in the logs list. The 95th percentile is estimated from duration ranges.
     </div>
 </div>
 

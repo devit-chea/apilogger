@@ -5,6 +5,7 @@ namespace GDI\ApiLogger\Providers;
 use GDI\ApiLogger\Console\ClearLogsCommand;
 use GDI\ApiLogger\Console\ImportRulesCommand;
 use GDI\ApiLogger\Console\PruneLogsCommand;
+use GDI\ApiLogger\Console\RollupStatsCommand;
 use GDI\ApiLogger\Console\VerifyAuditCommand;
 use GDI\ApiLogger\Outbound\HttpClientListener;
 use GDI\ApiLogger\Support\ExchangeContext;
@@ -79,6 +80,16 @@ class ApiLoggerServiceProvider extends ServiceProvider
             });
         }
 
+        // Statistics: summarise the finished hours, hourly, for the database driver
+        $driver = config('apilogger.driver');
+        if (config('apilogger.stats.rollup', true) && config('apilogger.stats.schedule', true)
+            && ($driver === 'db' || (is_string($driver) && is_a($driver, DatabaseLogger::class, true)))) {
+            $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
+                $schedule->command('apilogger:rollup')->hourlyAt((int) config('apilogger.stats.minute', 5))
+                    ->withoutOverlapping()->onOneServer();
+            });
+        }
+
         // Publishables
         if ($this->app->runningInConsole()) {
             // Config
@@ -97,7 +108,7 @@ class ApiLoggerServiceProvider extends ServiceProvider
             ], 'apilogger-migrations');
 
             // Register artisan command
-            $this->commands([ClearLogsCommand::class, ImportRulesCommand::class, PruneLogsCommand::class, VerifyAuditCommand::class]);
+            $this->commands([ClearLogsCommand::class, ImportRulesCommand::class, PruneLogsCommand::class, RollupStatsCommand::class, VerifyAuditCommand::class]);
         }
     }
 

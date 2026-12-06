@@ -157,6 +157,10 @@ APILOGGER_QUEUE_NAME=logs
 | `retention.days` | `null` | Days kept by `apilogger:prune` (null: keep everything). Env: `APILOGGER_RETENTION_DAYS` |
 | `retention.schedule` | `true` | Run `apilogger:prune` daily when `days` is set. Env: `APILOGGER_PRUNE_SCHEDULE` |
 | `retention.at` | `02:30` | Time of the daily prune |
+| `stats.rollup` | `true` | Read full hours from the hourly summary (`api_logger_stats`, database driver). Env: `APILOGGER_STATS_ROLLUP` |
+| `stats.schedule` | `true` | Run `apilogger:rollup` hourly. Env: `APILOGGER_STATS_SCHEDULE` |
+| `stats.minute` | `5` | Minute past the hour of the scheduled rollup |
+| `stats.keep_days` | `400` | Days of hourly summary kept (null: forever). Env: `APILOGGER_STATS_KEEP_DAYS` |
 | `ui` | `standalone` | `standalone` (own styling) or `backpack` (inside the Laravel Backpack admin panel). Env: `APILOGGER_UI` |
 
 You can also set these via `.env`:
@@ -217,6 +221,7 @@ You can filter by transaction / correlation id, direction, HTTP method, status c
 |---|---|
 | `apilogger:clear` | Delete all entries |
 | `apilogger:prune [--days=N] [--pretend]` | Delete entries older than the retention period |
+| `apilogger:rollup [--rebuild]` | Summarise finished hours for the statistics page (scheduled hourly) |
 | `apilogger:verify` | Check the audit hash chain |
 | `apilogger:import-rules` | Copy storage rules from the config file into the database |
 
@@ -433,7 +438,11 @@ php artisan apilogger:prune --days=90 --pretend
 The scheduled prune needs Laravel's scheduler running (`php artisan schedule:run` every minute).
 
 - **Export**: the list page exports the entries matching its filters as CSV (UTF-8 with BOM, spreadsheet formulas neutralised) or JSON lines, without bodies: `/apilogger/export?format=csv&client=...`
-- **Statistics**: `/apilogger/stats` shows calls, errors, error rate, average, 95th percentile and maximum duration over 24 hours to 90 days, per service or per consumer, inbound, outbound or both.
+- **Statistics**: `/apilogger/stats` shows calls, errors, error rate, average, 95th percentile and maximum duration over 24 hours to 90 days, per service or per consumer, inbound, outbound or both. Full hours are read from the hourly summary that `apilogger:rollup` fills (`api_logger_stats`, database driver, scheduled hourly), so the page stays fast however many entries there are; hours not summarised yet are read from the log itself. The summary is kept after the entries are pruned (`stats.keep_days`). The 95th percentile is estimated from duration ranges (5 ms … 30 s), so it can differ slightly from the exact value.
+
+### Upgrading to 2.5
+
+Run `php artisan migrate` (creates `api_logger_stats`), then `php artisan apilogger:rollup` once to summarise the existing entries (it can take a while on a large table; later runs only do the new hours). Keep Laravel's scheduler running for the hourly run. Until then, the Statistics page reads the log itself, as before.
 
 ### Upgrading to 2.3
 

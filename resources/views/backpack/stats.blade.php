@@ -120,7 +120,7 @@
     @endif
     <div class="card-footer text-secondary small">
         Errors are responses with status 400 or above, and calls that got no response.
-        Durations: <span class="text-success">under 200 ms</span> · <span class="text-warning">under 1 s</span> · <span class="text-danger">1 s or more</span>, as in the logs list.
+        Durations: <span class="text-success">under 200 ms</span> · <span class="text-warning">under 1 s</span> · <span class="text-danger">1 s or more</span>, as in the logs list. The 95th percentile is estimated from duration ranges.
     </div>
 </div>
 
