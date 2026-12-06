@@ -1,7 +1,7 @@
 {
     "name": "gdi/apilogger",
     "description": "A Laravel package for logging and debugging API requests.",
-    "version": "2.5.1",
+    "version": "2.5.2",
     "type": "library",
     "license": "MIT",
     "authors": [
